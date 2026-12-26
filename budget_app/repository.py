@@ -2,6 +2,8 @@
 
 import json
 import os
+import sys
+from contextlib import contextmanager
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict
 from datetime import date
@@ -15,6 +17,14 @@ from .validators import parse_amount, parse_category, parse_date, parse_month, p
 DEFAULT_CATEGORIES = ("allowance", "food", "transport", "school", "salary", "rent", "etc")
 
 
+def _unique_fields(fields: list[tuple[str, object]]) -> dict:
+    # 같은 칸에 서로 다른 값이 있을 때 하나를 임의로 선택하지 않습니다.
+    row = dict(fields)
+    if len(row) != len(fields):
+        raise ValueError
+    return row
+
+
 def _read_rows(path: Path) -> Iterator[tuple[int, dict]]:
     # 한 번에 한 줄만 읽습니다. 문제가 있는 줄을 조용히 건너뛰지 않습니다.
     with path.open("rb") as file:
@@ -22,7 +32,10 @@ def _read_rows(path: Path) -> Iterator[tuple[int, dict]]:
             if not line.strip():
                 continue
             try:
-                row = json.loads(line.decode("utf-8"))
+                row = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_fields)
+                # 잘못된 유니코드 이스케이프를 다시 저장하기 전에 찾습니다.
+                if b"\\u" in line:
+                    json.dumps(row, ensure_ascii=False).encode("utf-8")
                 if not isinstance(row, dict):
                     raise ValueError
             except (ValueError, RecursionError):
@@ -90,6 +103,27 @@ class LedgerStore:
         self.budgets = folder / "budgets.jsonl"
         self.recurring = folder / "recurring.jsonl"
         self.files = (self.transactions, self.categories, self.budgets, self.recurring)
+
+    @contextmanager
+    def session(self) -> Iterator[None]:
+        """한 번에 한 명령만 실행합니다. 창이 닫혀도 운영체제가 잠금을 풀어 줍니다."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        lock_path = self.folder / ".budget.lock"
+        if lock_path.is_symlink():
+            raise BudgetError("잠금 파일이 다른 곳을 가리켜요.", "저장 폴더를 확인해 주세요.")
+        with lock_path.open("a+b") as lock:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise BudgetError("기입장을 잠글 수 없어요.",
+                                  "다른 창에서 입력을 끝내고 다시 시도해 주세요.") from None
+            yield
 
     def initialize(self) -> tuple[str, ...]:
         self.folder.mkdir(parents=True, exist_ok=True)

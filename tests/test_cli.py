@@ -256,3 +256,91 @@ class CliTests(unittest.TestCase):
         columns = [[width(cell) for cell in row.split("|")[:-1]] for row in rows if "|" in row]
         self.assertEqual(len(columns), 3)
         self.assertTrue(all(row == columns[0] for row in columns))
+
+    def test_busy_ledger_blocks_second_writer(self) -> None:
+        from budget_app.repository import LedgerStore
+
+        first = self.add()
+        path = self.data / "transactions.jsonl"
+        before = path.read_bytes()
+        with LedgerStore(self.data).session():
+            result = self.run_app("add", answers="2024-01-01\nincome\nallowance\n500\n\n\n")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("다른 창", result.stderr)
+            self.assertNotIn("저장 완료", result.stdout)
+            self.assertEqual(before, path.read_bytes())
+        second = self.add()
+        output = self.ok("list")
+        self.assertIn(first, output)
+        self.assertIn(second, output)
+
+    def test_invalid_stored_text_keeps_file(self) -> None:
+        key = self.add()
+        path = self.data / "transactions.jsonl"
+        good = path.read_bytes()
+        for extra in (b'"memo":"\\ud800"', b'"amount":1'):
+            damaged = good.rstrip()[:-1] + b',' + extra + b'}\n'
+            if b"memo" in extra:
+                damaged = damaged.replace(b'"memo":', b'"old":', 1)
+            path.write_bytes(damaged)
+            result = self.run_app("update", "-id", key, "-amount", "2000")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("1번째 줄", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(path.read_bytes(), damaged)
+
+    def test_all_subcommand_help(self) -> None:
+        for command, actions in (("budget", ("show", "set")),
+                                 ("category", ("list", "add", "remove")),
+                                 ("recurring", ("add", "remove", "list", "generate"))):
+            for action in actions:
+                with self.subTest(command=command, action=action):
+                    self.assertIn("도움말", self.ok(command, action, "-help"))
+        self.assertFalse(self.data.exists())
+
+    def test_short_option_does_not_delete(self) -> None:
+        key = self.add()
+        for args in (["--i", key], ["-id"], []):
+            result = self.run_app("delete", *args)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("delete -help", result.stderr)
+        self.assertIn(key, self.ok("list"))
+
+    def test_streaming_search_across_batches(self) -> None:
+        import csv
+
+        source = self.data.parent / "여러 달.csv"
+        with source.open("w", encoding="utf-8", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["date", "type", "category", "amount", "memo"])
+            for index in range(5100):
+                writer.writerow([f"2024-02-{index % 29 + 1:02d}", "expense", "food",
+                                 1, f"순서{index}"])
+        self.assertIn("5100건", self.ok("import", "--from", str(source)))
+        expected = sorted(range(5100), key=lambda i: (i % 29, i), reverse=True)
+        for args, count in ((["search", "-q", "순서"], 5100), (["list"], 10)):
+            lines = self.ok(*args).splitlines()
+            numbers = [int(line.split("|")[5].strip()[2:]) for line in lines if line.startswith("TX-")]
+            self.assertEqual(numbers, expected[:count])
+
+    def test_restore_whole_ledger(self) -> None:
+        from zipfile import ZipFile
+
+        self.ok("category", "add", "-name", "버스")
+        self.add("2024-02-09", category="버스", amount=1500)
+        self.ok("recurring", "add", "-day", "31", "-category", "allowance",
+                "-amount", "50000", "-type", "income")
+        self.ok("recurring", "generate", "-month", "2024-02")
+        self.ok("budget", "set", "-month", "2024-02", "-amount", "10000")
+        folder = self.data.parent / "백업"
+        restored = self.data.parent / "복원"
+        self.ok("backup", "--out-dir", str(folder))
+        with ZipFile(next(folder.glob("*.zip"))) as archive:
+            archive.extractall(restored)
+        args = ["summary", "-month", "2024-02"]
+        report = self.ok(*args, "-data-dir", str(restored))
+        self.assertEqual(report, self.ok(*args))
+        self.assertIn("잔액 48,500원", report)
+        self.assertIn("15.0%", report)
+        self.assertIn("새 기록 0건", self.ok("recurring", "generate", "-month", "2024-02",
+                                          "-data-dir", str(restored)))

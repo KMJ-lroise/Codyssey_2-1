@@ -11,3 +11,4 @@ __pycache__/
 *.jsonl
 *.csv
 *.zip
+.budget.lock

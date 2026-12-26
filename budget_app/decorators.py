@@ -17,6 +17,12 @@ def handle_errors(command: Callable[P, int]) -> Callable[P, int]:
             return command(*args, **kwargs)
         except BudgetError as error:
             reason, hint = str(error), error.hint
+        except UnicodeError:
+            reason = "입력하거나 출력하는 글자를 읽을 수 없어요."
+            hint = "파일의 한글이 깨졌는지 확인하고 UTF-8 환경에서 다시 실행해 주세요."
+        except ValueError:
+            reason = "값을 읽거나 계산하는 중 문제가 생겼어요."
+            hint = "숫자가 너무 길거나 형식이 잘못됐는지 확인해 주세요."
         except OSError as error:
             reason = f"저장할 폴더나 파일을 사용할 수 없어요. {error.filename or ''}"
             hint = "폴더 경로와 쓰기 권한, 남은 저장 공간을 확인해 주세요."

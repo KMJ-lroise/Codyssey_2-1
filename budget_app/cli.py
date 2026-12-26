@@ -44,8 +44,13 @@ class BudgetParser(argparse.ArgumentParser):
         return text.replace("usage: ", "사용법  ", 1).replace("\noptions:", "\n선택 사항")
 
     def error(self, message: str) -> None:
-        self.exit(2, f"[오류] 명령어나 옵션을 확인해 주세요.\n"
-                     f"[힌트] {self.prog} -help 로 사용법을 볼 수 있어요.\n")
+        reason = "명령어나 옵션을 확인해 주세요."
+        if "required:" in message:
+            names = message.split("required:", 1)[1].strip()
+            reason = f"필수 항목이 빠졌어요. {names}" if names != "action" else "할 일을 선택해 주세요."
+        elif "expected one argument" in message:
+            reason = f"{message.split(':', 1)[0].removeprefix('argument ')} 뒤에 값이 필요해요."
+        self.exit(2, f"[오류] {reason}\n[힌트] {self.prog} -help 로 사용법을 볼 수 있어요.\n")
 
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
@@ -73,7 +78,7 @@ def actions(parser: argparse.ArgumentParser, labels: dict[str, str]) -> dict:
     choices = parser.add_subparsers(dest="action", required=True, title="할 일")
     result = {}
     for name, description in labels.items():
-        child = choices.add_parser(name, description=description, help=description, add_help=False)
+        child = choices.add_parser(name, description=description, help=description, add_help=False, allow_abbrev=False)
         add_common_options(child)
         result[name] = child
     return result
@@ -129,7 +134,7 @@ def build_parser() -> BudgetParser:
     )
     for name, description in COMMANDS.items():
         child = commands.add_parser(
-            name, help=description, description=description, add_help=False,
+            name, help=description, description=description, add_help=False, allow_abbrev=False,
         )
         add_common_options(child)
         transaction_options(child, name)
@@ -232,6 +237,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     store = LedgerStore(getattr(args, "data_dir", Path("data")))
+    with store.session():
+        return execute(parser, args, store)
+
+
+def execute(parser: BudgetParser, args: argparse.Namespace, store: LedgerStore) -> int:
     categories = store.initialize()
     if args.command is None:
         print(f"[준비 완료] {store.folder} 폴더에 저장 파일 4개가 준비됐어요.")

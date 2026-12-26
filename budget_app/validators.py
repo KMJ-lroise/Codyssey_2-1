@@ -46,7 +46,7 @@ def parse_category(value: str, categories: Collection[str]) -> str:
     name = value.strip()
     if not name or name not in categories:
         raise BudgetError("등록되지 않은 분류예요.",
-                          "다음 중 하나를 입력해 주세요. " + ", ".join(categories))
+                          "category add로 등록하거나 다음 중 하나를 입력해 주세요. " + ", ".join(categories))
     return name
 
 
