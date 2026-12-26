@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .errors import BudgetError
-from .models import Transaction
+from .models import RecurringRule, Transaction
 from .validators import parse_amount, parse_category, parse_date, parse_month, parse_type
 
 DEFAULT_CATEGORIES = ("allowance", "food", "transport", "school", "salary", "rent", "etc")
@@ -47,10 +47,10 @@ def _write_rows(path: Path, rows: Iterable[dict]) -> None:
         temp.unlink(missing_ok=True)
 
 
-def _transaction(row: dict, categories: tuple[str, ...]) -> Transaction:
+def _fields(row: dict, categories: tuple[str, ...]) -> dict:
     """읽을 때와 쓸 때 같은 기준으로 파일의 한 줄을 검사합니다."""
     tags = row.get("tags", [])
-    fields = ("id", "type", "date", "category")
+    fields = ("id", "type", "category")
     if (not all(isinstance(row.get(k), str) for k in fields)
             or not row["id"].strip()
             or type(row.get("amount")) is not int
@@ -59,12 +59,25 @@ def _transaction(row: dict, categories: tuple[str, ...]) -> Transaction:
             or not all(isinstance(t, str) for t in tags)):
         raise BudgetError("기록의 항목이 빠졌거나 형식이 달라요.",
                           "기록 번호와 날짜, 종류, 분류, 금액을 확인해 주세요.")
-    return Transaction(
-        id=row["id"], type=parse_type(row["type"]), date=parse_date(row["date"]),
+    return dict(
+        id=row["id"], type=parse_type(row["type"]),
         amount=parse_amount(str(row["amount"])),
         category=parse_category(row["category"], categories),
         memo=row.get("memo", ""), tags=tuple(tags),
     )
+
+
+def _transaction(row: dict, categories: tuple[str, ...]) -> Transaction:
+    if not isinstance(row.get("date"), str):
+        raise BudgetError("날짜를 읽을 수 없어요.", "연도-월-일 형식으로 적어 주세요.")
+    return Transaction(date=parse_date(row["date"]), **_fields(row, categories))
+
+
+def _rule(row: dict, categories: tuple[str, ...]) -> RecurringRule:
+    day = row.get("day")
+    if type(day) is not int or not 1 <= day <= 31:
+        raise BudgetError("반복할 날짜를 확인해 주세요.", "1일부터 31일까지 지정할 수 있어요.")
+    return RecurringRule(day=day, **_fields(row, categories))
 
 
 class LedgerStore:
@@ -76,10 +89,11 @@ class LedgerStore:
         self.categories = folder / "categories.jsonl"
         self.budgets = folder / "budgets.jsonl"
         self.recurring = folder / "recurring.jsonl"
+        self.files = (self.transactions, self.categories, self.budgets, self.recurring)
 
     def initialize(self) -> tuple[str, ...]:
         self.folder.mkdir(parents=True, exist_ok=True)
-        for path in (self.transactions, self.categories, self.budgets, self.recurring):
+        for path in self.files:
             if path.is_symlink():
                 raise BudgetError(f"{path.name}이 다른 파일로 연결돼 있어요.",
                                   "일반 파일을 사용하거나 다른 저장 폴더를 선택해 주세요.")
@@ -155,3 +169,28 @@ class LedgerStore:
         amounts[parse_month(month)] = parse_amount(str(amount))
         _write_rows(self.budgets, ({"month": key, "amount": value}
                                    for key, value in sorted(amounts.items())))
+
+    def rules(self) -> dict[str, RecurringRule]:
+        categories = self.category_names()
+        rules = {}
+        for number, row in _read_rows(self.recurring):
+            try:
+                rule = _rule(row, categories)
+                if rule.id in rules:
+                    raise BudgetError("반복 번호가 겹쳐요.", "규칙마다 다른 번호가 필요해요.")
+            except BudgetError as error:
+                raise BudgetError(f"recurring.jsonl의 {number}번째 줄을 확인해 주세요. {error}",
+                                  error.hint) from None
+            rules[rule.id] = rule
+        return rules
+
+    def save_rules(self, rules: Iterable[RecurringRule]) -> None:
+        categories = self.category_names()
+
+        def rows() -> Iterator[dict]:
+            for rule in rules:
+                row = {**asdict(rule), "tags": list(rule.tags)}
+                _rule(row, categories)
+                yield row
+
+        _write_rows(self.recurring, rows())

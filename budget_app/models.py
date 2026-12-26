@@ -16,3 +16,16 @@ class Transaction:
     category: str
     memo: str = ""
     tags: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class RecurringRule:
+    """매월 같은 날에 기록할 수입이나 지출의 양식입니다."""
+
+    id: str
+    day: int
+    type: Literal["income", "expense"]
+    amount: int
+    category: str
+    memo: str = ""
+    tags: tuple[str, ...] = ()

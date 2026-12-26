@@ -64,6 +64,8 @@ def change_category(store: LedgerStore, action: str, name: str) -> None:
             raise BudgetError("마지막 분류는 지울 수 없어요.", "먼저 다른 분류를 추가해 주세요.")
         if any(item.category == name for item in store.iter_transactions()):
             raise BudgetError("기록에서 사용 중인 분류예요.", "사용 중인 기록의 분류를 먼저 바꿔 주세요.")
+        if any(rule.category == name for rule in store.rules().values()):
+            raise BudgetError("반복 규칙에서 사용 중인 분류예요.", "먼저 해당 반복 규칙을 지워 주세요.")
         names.remove(name)
     store.save_categories(names)
 

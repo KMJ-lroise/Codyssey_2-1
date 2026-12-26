@@ -206,3 +206,53 @@ class CliTests(unittest.TestCase):
             self.assertEqual(data.read_bytes(), before)
         path.write_bytes(b"\xef\xbb\xbf" + valid)
         self.assertIn("1건", self.ok("import", "-from", str(path)))
+
+    def test_recurring_month_end(self) -> None:
+        output = self.ok("recurring", "add", "--day", "31", "-type", "income",
+                         "-category", "allowance", "-amount", "10000", "-memo", "용돈")
+        rule = output.split("id=")[-1].strip()
+        self.assertIn(rule, self.ok("recurring", "list"))
+        self.assertIn("사용 중", self.run_app("category", "remove", "-name", "allowance").stderr)
+        cmd = ["recurring", "generate", "--month", "2024-02"]
+        self.assertIn("새 기록 1건", self.ok(*cmd))
+        self.assertIn("새 기록 0건", self.ok(*cmd))
+        self.ok("recurring", "generate", "-month", "2023-02")
+        entries = self.ok("list")
+        self.assertEqual(entries.count("TX-"), 2)
+        self.assertIn("2024-02-29", entries)
+        self.assertIn("2023-02-28", entries)
+        self.ok("recurring", "remove", "-id", rule)
+        self.assertIn("없어요", self.ok("recurring", "list"))
+        self.assertEqual(entries, self.ok("list"))
+
+    def test_recurring_interactive(self) -> None:
+        for day in ("0", "32", "abc"):
+            result = self.run_app("recurring", "add", answers=day+"\n")
+            self.assertIn("31", result.stderr)
+        self.ok("recurring", "add", answers="5\nexpense\nrent\n300000\n월세\n집\n")
+        self.ok("recurring", "generate", "-month", "2024-05")
+        self.assertIn("2024-05-05", self.ok("list"))
+
+    def test_backup(self) -> None:
+        from zipfile import ZipFile
+        self.add()
+        self.ok("budget", "set", "-month", "2024-01", "-amount", "4000")
+        folder = self.data / "복사본"
+        for _ in range(2):
+            self.ok("backup", "--out-dir", str(folder))
+        paths = list(folder.glob("budget-*.zip"))
+        self.assertEqual(len(paths), 2)
+        with ZipFile(paths[0]) as archive:
+            self.assertEqual(len(archive.namelist()), 4)
+            for path in self.data.glob("*.jsonl"):
+                self.assertEqual(archive.read(path.name), path.read_bytes())
+
+    def test_table_columns(self) -> None:
+        from budget_app.formatter import width
+        self.ok("category", "add", "-name", "학용품")
+        self.add(category="학용품")
+        self.add()
+        rows = self.ok("list").splitlines()
+        columns = [[width(cell) for cell in row.split("|")[:-1]] for row in rows if "|" in row]
+        self.assertEqual(len(columns), 3)
+        self.assertTrue(all(row == columns[0] for row in columns))

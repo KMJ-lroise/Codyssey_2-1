@@ -4,15 +4,20 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
+from .backup import backup
 from .csv_io import export_csv, import_csv
 from .decorators import handle_errors
 from .errors import BudgetError
 from .formatter import print_records
 from .ordering import newest_first
 from .services import add_records, change_category, change_record, latest, new_id, select, summary
-from .models import Transaction
+from .models import RecurringRule, Transaction
+from .recurring import generate, remove_rule, save_rule
 from .repository import LedgerStore
-from .validators import parse_amount, parse_category, parse_count, parse_date, parse_month, parse_tags, parse_type, period
+from .validators import (
+    parse_amount, parse_category, parse_count, parse_date, parse_day,
+    parse_month, parse_tags, parse_type, period,
+)
 
 COMMANDS = {
     "check": "연습으로 입력한 내용이 맞는지 검사해요. 기록은 저장하지 않아요.",
@@ -96,6 +101,20 @@ def report_options(parser: argparse.ArgumentParser, name: str) -> None:
             option(choices[action], "name", "분류명")
 
 
+def recurring_options(parser: argparse.ArgumentParser) -> None:
+    choices = actions(parser, {
+        "add": "반복 규칙을 등록해요. 아무 옵션도 없으면 순서대로 물어봐요.",
+        "list": "반복 규칙을 확인해요.",
+        "generate": "선택한 달에 반복 기록을 만들어요.",
+        "remove": "반복 규칙만 지워요. 이미 만든 거래는 남아요.",
+    })
+    for key, label in (("day", "매달_며칠"), ("type", "종류"), ("category", "분류"),
+                       ("amount", "금액"), ("memo", "메모"), ("tags", "태그")):
+        option(choices["add"], key, label)
+    option(choices["generate"], "month", "연도-월", required=True)
+    option(choices["remove"], "id", "반복번호", required=True)
+
+
 def build_parser() -> BudgetParser:
     parser = BudgetParser(
         prog="python -m budget_app",
@@ -115,7 +134,11 @@ def build_parser() -> BudgetParser:
         add_common_options(child)
         transaction_options(child, name)
         report_options(child, name)
-        if name == "import":
+        if name == "backup":
+            option(child, "out-dir", "백업폴더", type=Path, default=Path("backups"))
+        elif name == "recurring":
+            recurring_options(child)
+        elif name == "import":
             option(child, "from", "CSV파일", dest="source", required=True, type=Path)
         elif name == "export":
             option(child, "out", "CSV파일", required=True, type=Path)
@@ -126,15 +149,47 @@ def build_parser() -> BudgetParser:
     return parser
 
 
-def read_transaction(record_id: str, categories: tuple[str, ...]) -> Transaction:
-    day = parse_date(input("날짜 (예 2024-01-15) > "))
+def read_fields(categories: tuple[str, ...]) -> dict:
     kind = parse_type(input("종류 (받은 돈 income / 쓴 돈 expense) > "))
     print("사용할 수 있는 분류", ", ".join(categories))
     category = parse_category(input("분류 > "), categories)
     amount = parse_amount(input("금액 (원 단위로 숫자만) > "))
     memo = input("메모 (없으면 엔터) > ").strip()
     tags = parse_tags(input("태그 (쉼표로 구분, 없으면 엔터) > "))
-    return Transaction(record_id, kind, day, amount, category, memo, tags)
+    return dict(type=kind, amount=amount, category=category, memo=memo, tags=tags)
+
+
+def read_transaction(record_id: str, categories: tuple[str, ...]) -> Transaction:
+    day = parse_date(input("날짜 (예 2024-01-15) > "))
+    return Transaction(id=record_id, date=day, **read_fields(categories))
+
+
+def manage_recurring(store: LedgerStore, args: argparse.Namespace) -> None:
+    if args.action == "list":
+        print_records(store.rules().values())
+    elif args.action == "remove":
+        remove_rule(store, args.id)
+        print(f"[반복 규칙 삭제 완료] id={args.id}")
+    elif args.action == "generate":
+        count, skipped = generate(store, args.month)
+        print(f"[{args.month}] 새 기록 {count}건, 이미 만든 기록 {skipped}건")
+    elif args.action == "add":
+        categories = store.category_names()
+        required = (args.day, args.type, args.category, args.amount)
+        if all(value is None for value in (*required, args.memo, args.tags)):
+            day = parse_day(input("매달 며칠에 기록할까요? (1~31) > "))
+            fields = read_fields(categories)
+        elif any(value is None for value in required):
+            raise BudgetError("반복 규칙에 빠진 항목이 있어요.",
+                              "-day, -type, -category, -amount를 함께 적어 주세요.")
+        else:
+            day = parse_day(args.day)
+            fields = dict(type=parse_type(args.type), amount=parse_amount(args.amount),
+                          category=parse_category(args.category, categories),
+                          memo=args.memo or "", tags=parse_tags(args.tags or ""))
+        rule = RecurringRule(id="R-" + new_id()[3:], day=day, **fields)
+        save_rule(store, rule)
+        print(f"[반복 규칙 저장 완료] id={rule.id}")
 
 
 def update_fields(args: argparse.Namespace, categories: tuple[str, ...]) -> dict:
@@ -218,6 +273,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "delete":
         change_record(store, args.id, None)
         print(f"[삭제 완료] id={args.id}")
-    else:
-        raise BudgetError("아직 준비 중인 명령이에요.", "list로 저장된 기록을 확인해 보세요.")
+    elif args.command == "recurring":
+        manage_recurring(store, args)
+    elif args.command == "backup":
+        path = backup(store, args.out_dir)
+        print(f"[백업 완료] {path}")
     return 0

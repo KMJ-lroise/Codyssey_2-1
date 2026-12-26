@@ -76,3 +76,9 @@ def period(start: str | None, end: str | None) -> tuple[date | None, date | None
     if first and last and first > last:
         raise BudgetError("시작일이 종료일보다 늦어요.", "시작일과 종료일을 확인해 주세요.")
     return first, last
+
+
+def parse_day(value: str) -> int:
+    if re.fullmatch(r"[0-9]{1,2}", value.strip()) and 1 <= int(value) <= 31:
+        return int(value)
+    raise BudgetError("매달 반복할 날짜가 올바르지 않아요.", "1부터 31 사이의 숫자를 입력해 주세요.")

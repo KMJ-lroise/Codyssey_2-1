@@ -89,3 +89,24 @@ class ValidatorTests(unittest.TestCase):
     def test_tags(self) -> None:
         self.assertEqual(parse_tags("친구, 간식,,"), ("친구", "간식"))
         self.assertEqual(parse_tags(""), ())
+
+
+class AtomicChangeTests(unittest.TestCase):
+    def test_failed_update_and_delete_keep_original(self) -> None:
+        from budget_app.services import change_record
+
+        with TemporaryDirectory() as folder:
+            store = LedgerStore(Path(folder))
+            store.initialize()
+            store.write_transactions([
+                Transaction("TX-1", "income", date(2024, 5, 1), 20000, "allowance"),
+                Transaction("TX-2", "expense", date(2024, 5, 2), 3500, "food"),
+            ])
+            before = store.transactions.read_bytes()
+            for changes in ({"amount": 4000}, None):
+                with self.subTest(changes=changes):
+                    with patch("pathlib.Path.replace", side_effect=OSError("교체 실패")):
+                        with self.assertRaises(OSError):
+                            change_record(store, "TX-2", changes)
+                    self.assertEqual(store.transactions.read_bytes(), before)
+                    self.assertEqual(set(store.folder.iterdir()), set(store.files))
