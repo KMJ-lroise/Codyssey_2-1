@@ -1,0 +1,13 @@
+# 파이썬이 자동으로 만드는 파일
+__pycache__/
+*.py[cod]
+.venv/
+
+# 개인 용돈 기록, 백업, 가져오거나 내보낸 파일
+/data/*
+!/data/.gitkeep
+/backups/*
+!/backups/.gitkeep
+*.jsonl
+*.csv
+*.zip
