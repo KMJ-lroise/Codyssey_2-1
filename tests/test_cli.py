@@ -89,3 +89,41 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("간식", result.stdout)
         self.assertEqual(path.read_text(encoding="utf-8"), '{"name": "간식"}\n')
+
+    def ok(self, *args: str, answers: str = "") -> str:
+        result = self.run_app(*args, answers=answers)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def add(self, day="2024-01-15", kind="expense", category="food", amount=3000):
+        answers = f"{day}\n{kind}\n{category}\n{amount}\n점심\n친구,간식\n"
+        return self.ok("add", answers=answers).split("id=")[-1].strip()
+
+    def test_create_list_update_delete(self) -> None:
+        first = self.add()
+        second = self.add()
+        third = self.add("2023-12-31")
+        self.assertNotEqual(first, second)
+        self.assertIn(second, self.ok("list", "-limit", "1"))
+        self.assertNotIn(third, self.ok("list", "--limit", "2"))
+        self.ok("update", "-id", first, "-date", "2024-02-01", "--amount", "2000",
+                "--type", "income", "-category", "allowance", "-memo", "용돈", "-tags", "")
+        output = self.ok("list", "-limit", "1")
+        for value in (first, "2024-02-01", "2,000원", "수입", "allowance", "용돈"):
+            self.assertIn(value, output)
+        self.assertNotIn("친구", output)
+        self.ok("delete", "--id", first)
+        self.assertNotIn(first, self.ok("list"))
+        self.assertIn(second, self.ok("list"))
+
+    def test_bad_change_leaves_file_intact(self) -> None:
+        key = self.add()
+        path = self.data / "transactions.jsonl"
+        before = path.read_bytes()
+        for command in (["update", "-id", key], ["delete", "-id", "없음"],
+                        ["update", "-id", key, "-amount", "0"], ["list", "-limit", "-2"],
+                        ["update", "-id", "없음", "-memo", "시험"]):
+            result = self.run_app(*command)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("[힌트]", result.stderr)
+            self.assertEqual(before, path.read_bytes())

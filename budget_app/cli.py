@@ -1,14 +1,16 @@
 """사용자가 입력한 명령을 읽고 도움말을 보여 줍니다."""
 
 import argparse
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from .decorators import handle_errors
+from .errors import BudgetError
+from .formatter import print_records
+from .services import add_records, change_record, latest, new_id
 from .models import Transaction
 from .repository import LedgerStore
-from .validators import parse_amount, parse_category, parse_date, parse_tags, parse_type
+from .validators import parse_amount, parse_category, parse_count, parse_date, parse_tags, parse_type
 
 COMMANDS = {
     "check": "연습으로 입력한 내용이 맞는지 검사해요. 기록은 저장하지 않아요.",
@@ -35,8 +37,8 @@ class BudgetParser(argparse.ArgumentParser):
         return text.replace("usage: ", "사용법  ", 1).replace("\noptions:", "\n선택 사항")
 
     def error(self, message: str) -> None:
-        self.exit(2, "[오류] 명령어나 옵션을 확인해 주세요.\n"
-                     "[힌트] python -m budget_app -help 로 사용법을 볼 수 있어요.\n")
+        self.exit(2, f"[오류] 명령어나 옵션을 확인해 주세요.\n"
+                     f"[힌트] {self.prog} -help 로 사용법을 볼 수 있어요.\n")
 
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
@@ -45,24 +47,39 @@ def add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-h", "-help", "--help", action="help", help="도움말 보기")
 
 
+def option(parser: argparse.ArgumentParser, name: str, label: str, **kwargs) -> None:
+    parser.add_argument("-" + name, "--" + name, metavar=label, help=label, **kwargs)
+
+
+def transaction_options(parser: argparse.ArgumentParser, name: str) -> None:
+    if name == "list":
+        option(parser, "limit", "개수", default="10")
+    if name in ("update", "delete"):
+        option(parser, "id", "기록번호", required=True)
+    if name == "update":
+        for key, label in (("date", "날짜"), ("type", "종류"), ("category", "분류"),
+                           ("amount", "금액"), ("memo", "메모"), ("tags", "태그")):
+            option(parser, key, label)
+
+
 def build_parser() -> BudgetParser:
     parser = BudgetParser(
         prog="python -m budget_app",
-        description="나만의 용돈 기입장 | 3단계에서는 저장 폴더를 준비하고 입력을 연습해요.",
+        description="나만의 용돈 기입장",
         usage="%(prog)s [-data-dir 폴더] [명령어] [-help]",
         add_help=False,
     )
     add_common_options(parser)
     commands = parser.add_subparsers(
         prog=parser.prog, dest="command", title="명령어 목록", metavar="명령어",
-        description="지금은 check로 연습할 수 있어요. 다른 명령은 준비 중이에요.",
+        description="각 명령어 뒤에 -help를 붙이면 사용법을 볼 수 있어요.",
     )
     for name, description in COMMANDS.items():
         child = commands.add_parser(
             name, help=description, description=description, add_help=False,
-            epilog=None if name == "check" else "아직 준비 중인 기능이에요.",
         )
         add_common_options(child)
+        transaction_options(child, name)
     return parser
 
 
@@ -77,23 +94,45 @@ def read_transaction(record_id: str, categories: tuple[str, ...]) -> Transaction
     return Transaction(record_id, kind, day, amount, category, memo, tags)
 
 
+def update_fields(args: argparse.Namespace, categories: tuple[str, ...]) -> dict:
+    parsers = {
+        "date": parse_date, "type": parse_type, "amount": parse_amount,
+        "category": lambda name: parse_category(name, categories),
+        "memo": str.strip, "tags": parse_tags,
+    }
+    fields = {key: parse(getattr(args, key)) for key, parse in parsers.items()
+              if getattr(args, key) is not None}
+    if not fields:
+        raise BudgetError("고칠 항목이 없어요.", "예를 들어 --amount 3000을 붙여 주세요.")
+    return fields
+
+
 @handle_errors
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command in (None, "check"):
-        store = LedgerStore(getattr(args, "data_dir", Path("data")))
-        categories = store.initialize()
-        if args.command == "check":
-            print("입력 연습이에요. 기입장에는 기록하지 않아요.")
-            record = read_transaction("연습", categories)
-            kind = "받은 돈" if record.type == "income" else "쓴 돈"
-            print(f"[검사 통과] {record.date} | {kind} | {record.category} | {record.amount:,}원")
-            return 0
+    store = LedgerStore(getattr(args, "data_dir", Path("data")))
+    categories = store.initialize()
+    if args.command is None:
         print(f"[준비 완료] {store.folder} 폴더에 저장 파일 4개가 준비됐어요.")
         parser.print_help()
-        return 0
-
-    print(f"[준비 중] {args.command} 기능은 아직 사용할 수 없어요.", file=sys.stderr)
-    print(f"[힌트] python -m budget_app {args.command} -help 로 설명을 볼 수 있어요.", file=sys.stderr)
-    return 1
+    elif args.command == "check":
+        print("입력 연습이에요. 기입장에는 기록하지 않아요.")
+        record = read_transaction("연습", categories)
+        kind = "받은 돈" if record.type == "income" else "쓴 돈"
+        print(f"[검사 통과] {record.date} | {kind} | {record.category} | {record.amount:,}원")
+    elif args.command == "add":
+        record = read_transaction(new_id(), categories)
+        add_records(store, [record])
+        print(f"[저장 완료] id={record.id}")
+    elif args.command == "list":
+        print_records(latest(store.iter_transactions(), parse_count(args.limit)))
+    elif args.command == "update":
+        change_record(store, args.id, update_fields(args, categories))
+        print(f"[수정 완료] id={args.id}")
+    elif args.command == "delete":
+        change_record(store, args.id, None)
+        print(f"[삭제 완료] id={args.id}")
+    else:
+        raise BudgetError("아직 준비 중인 명령이에요.", "list로 저장된 기록을 확인해 보세요.")
+    return 0

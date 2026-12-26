@@ -52,3 +52,10 @@ def parse_category(value: str, categories: Collection[str]) -> str:
 
 def parse_tags(value: str) -> tuple[str, ...]:
     return tuple(tag.strip() for tag in value.split(",") if tag.strip())
+
+
+def parse_count(value: str) -> int:
+    try:
+        return parse_amount(value)
+    except BudgetError:
+        raise BudgetError("개수가 올바르지 않아요.", "1 이상의 정수를 적어 주세요.") from None
