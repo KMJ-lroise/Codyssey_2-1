@@ -122,3 +122,21 @@ python -m budget_app update --id TX-예시 --tags ""
 ```sh
 python -m budget_app delete --id TX-예시
 ```
+
+## 찾기, 한 달 요약, 예산, 분류
+
+```sh
+python -m budget_app search -from 2024-01-01 -to 2024-01-31 -type expense -category food -q 떡볶이 -tag 간식
+python -m budget_app budget set --month 2024-01 --amount 50000
+python -m budget_app budget show --month 2024-01
+python -m budget_app summary --month 2024-01 --top 3
+python -m budget_app category add
+python -m budget_app category list
+python -m budget_app category remove --name 문구류
+```
+
+검색은 필요한 조건만 남겨도 돼요. 시작일과 종료일도 포함하고, 함께 적은 조건을 모두 만족하는 기록을 찾아요. `-q`는 메모의 일부를, `-tag`는 태그 하나를 정확히 찾아요.
+
+예산은 한 달에 쓸 돈의 한도예요. 5만 원을 정하고 6만 원을 쓰면 사용률은 120%이고, 요약에서 1만 원 초과 경고가 나와요. 잔액은 그달에 받은 돈에서 쓴 돈을 뺀 값이에요. `-top 3`은 지출이 가장 큰 세 분류를 보여 줘요.
+
+분류 이름을 명령에 붙이지 않으면 프로그램이 물어봐요. 기록에 쓰는 분류와 마지막 하나 남은 분류는 지울 수 없어요.

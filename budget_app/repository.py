@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 
 from .errors import BudgetError
 from .models import Transaction
-from .validators import parse_amount, parse_category, parse_date, parse_type
+from .validators import parse_amount, parse_category, parse_date, parse_month, parse_type
 
 DEFAULT_CATEGORIES = ("allowance", "food", "transport", "school", "salary", "rent", "etc")
 
@@ -135,3 +135,23 @@ class LedgerStore:
                 yield row
 
         _write_rows(self.transactions, rows())
+
+    def save_categories(self, names: Iterable[str]) -> None:
+        _write_rows(self.categories, ({"name": name} for name in names))
+
+    def read_budgets(self) -> dict[str, int]:
+        amounts: dict[str, int] = {}
+        for number, row in _read_rows(self.budgets):
+            month, amount = row.get("month"), row.get("amount")
+            if (not isinstance(month, str) or type(amount) is not int or amount <= 0
+                    or parse_month(month) != month or month in amounts):
+                raise BudgetError(f"budgets.jsonl의 {number}번째 줄을 확인해 주세요.",
+                                  "한 달에 예산을 한 번만 적고, 1원 이상을 입력해 주세요.")
+            amounts[month] = amount
+        return amounts
+
+    def set_budget(self, month: str, amount: int) -> None:
+        amounts = self.read_budgets()
+        amounts[parse_month(month)] = parse_amount(str(amount))
+        _write_rows(self.budgets, ({"month": key, "amount": value}
+                                   for key, value in sorted(amounts.items())))

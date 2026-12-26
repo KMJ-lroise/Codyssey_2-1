@@ -127,3 +127,45 @@ class CliTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("[힌트]", result.stderr)
             self.assertEqual(before, path.read_bytes())
+
+    def test_search(self) -> None:
+        jan = self.add("2024-01-31")
+        feb = self.add("2024-02-01")
+        self.add("2024-01-31", "income", "allowance")
+        matches = self.ok("search", "-from", "2024-01-31", "--to", "2024-01-31",
+                          "-type", "expense", "--category", "food", "-q", "점", "--tag", "간식")
+        self.assertIn(jan, matches)
+        self.assertNotIn(feb, matches)
+        self.assertEqual(matches.count("TX-"), 1)
+        all_rows = self.ok("search")
+        self.assertLess(all_rows.index(feb), all_rows.index(jan))
+        self.assertIn("없어요", self.ok("search", "-tag", "간"))
+        self.assertNotEqual(self.run_app("search", "-from", "2024-01-31",
+                                         "-to", "2024-01-01").returncode, 0)
+
+    def test_category(self) -> None:
+        self.ok("category", "add", answers="문구류\n")
+        self.assertIn("문구류", self.ok("category", "list"))
+        key = self.add(category="문구류")
+        result = self.run_app("category", "remove", "--name", "문구류")
+        self.assertIn("사용 중", result.stderr)
+        self.ok("delete", "-id", key)
+        self.ok("category", "remove", answers="문구류\n")
+        self.assertNotIn("문구류", self.ok("category", "list"))
+
+    def test_monthly_budget(self) -> None:
+        self.add(kind="income", category="allowance", amount=10000)
+        self.add()
+        self.add(category="school", amount=500)
+        self.add("2024-02-01")
+        month = ["--month", "2024-01"]
+        self.ok("budget", "set", *month, "-amount", "2800")
+        self.assertIn("2,800원", self.ok("budget", "show", *month))
+        report = self.ok("summary", *month, "-top", "1")
+        for text in ("10,000원", "3,500원", "6,500원", "125.0%", "700원 초과", "1) food"):
+            self.assertIn(text, report)
+        self.assertNotIn("school", report)
+        self.ok("budget", "set", *month, "--amount", "3500")
+        self.assertNotIn("경고", self.ok("summary", *month))
+        self.assertIn("데이터 없음", self.ok("summary", "-month", "2024-03"))
+        self.assertNotEqual(self.run_app("summary", "-month", "2024-13").returncode, 0)

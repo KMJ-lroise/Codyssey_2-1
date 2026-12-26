@@ -7,10 +7,11 @@ from pathlib import Path
 from .decorators import handle_errors
 from .errors import BudgetError
 from .formatter import print_records
-from .services import add_records, change_record, latest, new_id
+from .ordering import newest_first
+from .services import add_records, change_category, change_record, latest, new_id, select, summary
 from .models import Transaction
 from .repository import LedgerStore
-from .validators import parse_amount, parse_category, parse_count, parse_date, parse_tags, parse_type
+from .validators import parse_amount, parse_category, parse_count, parse_date, parse_month, parse_tags, parse_type, period
 
 COMMANDS = {
     "check": "연습으로 입력한 내용이 맞는지 검사해요. 기록은 저장하지 않아요.",
@@ -62,6 +63,38 @@ def transaction_options(parser: argparse.ArgumentParser, name: str) -> None:
             option(parser, key, label)
 
 
+def actions(parser: argparse.ArgumentParser, labels: dict[str, str]) -> dict:
+    choices = parser.add_subparsers(dest="action", required=True, title="할 일")
+    result = {}
+    for name, description in labels.items():
+        child = choices.add_parser(name, description=description, help=description, add_help=False)
+        add_common_options(child)
+        result[name] = child
+    return result
+
+
+def report_options(parser: argparse.ArgumentParser, name: str) -> None:
+    if name == "search":
+        option(parser, "from", "시작일", dest="start")
+        option(parser, "to", "종료일", dest="end")
+        option(parser, "category", "분류")
+        option(parser, "type", "종류")
+        option(parser, "q", "메모에_들어간_말")
+        option(parser, "tag", "태그")
+    elif name == "summary":
+        option(parser, "month", "연도-월", required=True)
+        option(parser, "top", "순위", default="3")
+    elif name == "budget":
+        choices = actions(parser, {"set": "예산 정하기", "show": "예산 확인하기"})
+        for child in choices.values():
+            option(child, "month", "연도-월", required=True)
+        option(choices["set"], "amount", "금액", required=True)
+    elif name == "category":
+        choices = actions(parser, {"add": "분류 추가", "list": "분류 보기", "remove": "분류 삭제"})
+        for action in ("add", "remove"):
+            option(choices[action], "name", "분류명")
+
+
 def build_parser() -> BudgetParser:
     parser = BudgetParser(
         prog="python -m budget_app",
@@ -80,6 +113,7 @@ def build_parser() -> BudgetParser:
         )
         add_common_options(child)
         transaction_options(child, name)
+        report_options(child, name)
     return parser
 
 
@@ -107,6 +141,28 @@ def update_fields(args: argparse.Namespace, categories: tuple[str, ...]) -> dict
     return fields
 
 
+def show_search(store: LedgerStore, args: argparse.Namespace) -> None:
+    start, end = period(args.start, args.end)
+    kind = parse_type(args.type) if args.type is not None else None
+    category = None
+    if args.category is not None:
+        category = parse_category(args.category, store.category_names())
+    matches = select(store.iter_transactions(), start=start, end=end, category=category,
+                     kind=kind, query=args.q, tag=args.tag)
+    print_records(newest_first(matches))
+
+
+def manage_budget(store: LedgerStore, args: argparse.Namespace) -> None:
+    month = parse_month(args.month)
+    if args.action == "set":
+        amount = parse_amount(args.amount)
+        store.set_budget(month, amount)
+        print(f"[저장 완료] {month} 예산 {amount:,}원")
+    else:
+        amount = store.read_budgets().get(month)
+        print(f"{month} 예산 {amount:,}원" if amount else f"{month} 예산을 아직 정하지 않았어요.")
+
+
 @handle_errors
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
@@ -127,6 +183,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"[저장 완료] id={record.id}")
     elif args.command == "list":
         print_records(latest(store.iter_transactions(), parse_count(args.limit)))
+    elif args.command == "search":
+        show_search(store, args)
+    elif args.command == "summary":
+        print(*summary(store, parse_month(args.month), parse_count(args.top)), sep="\n")
+    elif args.command == "budget":
+        manage_budget(store, args)
+    elif args.command == "category":
+        if args.action == "list":
+            print(*categories, sep="\n")
+        else:
+            name = args.name if args.name is not None else input("분류 이름 > ")
+            change_category(store, args.action, name)
+            action = "추가" if args.action == "add" else "삭제"
+            print(f"[분류 {action} 완료] {name.strip()}")
     elif args.command == "update":
         change_record(store, args.id, update_fields(args, categories))
         print(f"[수정 완료] id={args.id}")

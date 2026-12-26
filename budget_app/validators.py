@@ -59,3 +59,20 @@ def parse_count(value: str) -> int:
         return parse_amount(value)
     except BudgetError:
         raise BudgetError("개수가 올바르지 않아요.", "1 이상의 정수를 적어 주세요.") from None
+
+
+def parse_month(value: str) -> str:
+    text = value.strip()
+    try:
+        parse_date(text + "-01")
+    except BudgetError:
+        raise BudgetError("해당 월을 찾을 수 없어요.", "2024-01처럼 연도와 월을 적어 주세요.") from None
+    return text
+
+
+def period(start: str | None, end: str | None) -> tuple[date | None, date | None]:
+    first = parse_date(start) if start is not None else None
+    last = parse_date(end) if end is not None else None
+    if first and last and first > last:
+        raise BudgetError("시작일이 종료일보다 늦어요.", "시작일과 종료일을 확인해 주세요.")
+    return first, last
