@@ -1,1 +1,137 @@
-"""용돈 기록, 분류, 예산, 반복 내역을 파일에 저장하고 읽는 곳입니다."""
+"""JSONL 파일에 기록을 한 줄씩 보관합니다."""
+
+import json
+import os
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from .errors import BudgetError
+from .models import Transaction
+from .validators import parse_amount, parse_category, parse_date, parse_type
+
+DEFAULT_CATEGORIES = ("allowance", "food", "transport", "school", "salary", "rent", "etc")
+
+
+def _read_rows(path: Path) -> Iterator[tuple[int, dict]]:
+    # 한 번에 한 줄만 읽습니다. 문제가 있는 줄을 조용히 건너뛰지 않습니다.
+    with path.open("rb") as file:
+        for number, line in enumerate(file, start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line.decode("utf-8"))
+                if not isinstance(row, dict):
+                    raise ValueError
+            except (ValueError, RecursionError):
+                raise BudgetError(f"{path.name}의 {number}번째 줄을 읽을 수 없어요.",
+                                  "파일을 복사해 둔 뒤 해당 줄의 형식을 확인해 주세요.") from None
+            yield number, row
+
+
+def _write_rows(path: Path, rows: Iterable[dict]) -> None:
+    # 같은 폴더에서 새 파일을 완성한 다음에만 원래 파일과 바꿉니다.
+    file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                              suffix=".jsonl", delete=False)
+    temp = Path(file.name)
+    try:
+        with file:
+            for row in rows:
+                file.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _transaction(row: dict, categories: tuple[str, ...]) -> Transaction:
+    """읽을 때와 쓸 때 같은 기준으로 파일의 한 줄을 검사합니다."""
+    tags = row.get("tags", [])
+    fields = ("id", "type", "date", "category")
+    if (not all(isinstance(row.get(k), str) for k in fields)
+            or not row["id"].strip()
+            or type(row.get("amount")) is not int
+            or not isinstance(row.get("memo", ""), str)
+            or not isinstance(tags, list)
+            or not all(isinstance(t, str) for t in tags)):
+        raise BudgetError("기록의 항목이 빠졌거나 형식이 달라요.",
+                          "기록 번호와 날짜, 종류, 분류, 금액을 확인해 주세요.")
+    return Transaction(
+        id=row["id"], type=parse_type(row["type"]), date=parse_date(row["date"]),
+        amount=parse_amount(str(row["amount"])),
+        category=parse_category(row["category"], categories),
+        memo=row.get("memo", ""), tags=tuple(tags),
+    )
+
+
+class LedgerStore:
+    """한 기입장에 속한 파일 네 개를 관리합니다."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.transactions = folder / "transactions.jsonl"
+        self.categories = folder / "categories.jsonl"
+        self.budgets = folder / "budgets.jsonl"
+        self.recurring = folder / "recurring.jsonl"
+
+    def initialize(self) -> tuple[str, ...]:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        for path in (self.transactions, self.categories, self.budgets, self.recurring):
+            if path.is_symlink():
+                raise BudgetError(f"{path.name}이 다른 파일로 연결돼 있어요.",
+                                  "일반 파일을 사용하거나 다른 저장 폴더를 선택해 주세요.")
+            if not path.exists():
+                path.touch(exist_ok=False)
+            if not path.is_file():
+                raise BudgetError(f"{path.name} 자리에 파일을 만들 수 없어요.",
+                                  "같은 이름의 폴더가 있는지 확인해 주세요.")
+
+        names = self.category_names()
+        if not names:
+            _write_rows(self.categories, ({"name": name} for name in DEFAULT_CATEGORIES))
+            return DEFAULT_CATEGORIES
+        return names
+
+    def category_names(self) -> tuple[str, ...]:
+        names: list[str] = []
+        for number, row in _read_rows(self.categories):
+            name = row.get("name")
+            if not isinstance(name, str) or not name.strip() or name.strip() in names:
+                raise BudgetError(f"categories.jsonl의 {number}번째 분류가 올바르지 않아요.",
+                                  "분류 이름이 비어 있거나 중복되는지 확인해 주세요.")
+            names.append(name.strip())
+        return tuple(names)
+
+    def iter_transactions(self) -> Iterator[Transaction]:
+        """기록을 요청할 때마다 한 건씩 읽어 돌려줍니다."""
+        categories = self.category_names()
+        for number, row in _read_rows(self.transactions):
+            try:
+                yield _transaction(row, categories)
+            except BudgetError as error:
+                raise BudgetError(f"transactions.jsonl의 {number}번째 줄에서 {error}",
+                                  error.hint) from None
+
+    def write_transactions(self, records: Iterable[Transaction]) -> None:
+        """모든 기록이 검사를 통과한 뒤에만 파일을 교체합니다."""
+        categories = self.category_names()
+
+        def rows() -> Iterator[dict]:
+            seen: set[str] = set()
+            for record in records:
+                if type(record.date) is not date:
+                    raise BudgetError("기록의 날짜가 올바르지 않아요.", "날짜를 다시 확인해 주세요.")
+                row = asdict(record)
+                row["date"] = record.date.isoformat()
+                row["tags"] = list(record.tags)
+                _transaction(row, categories)
+                if record.id in seen:
+                    raise BudgetError("같은 기록 번호가 두 번 나왔어요.",
+                                      "기록마다 다른 번호를 사용해 주세요.")
+                seen.add(record.id)
+                yield row
+
+        _write_rows(self.transactions, rows())

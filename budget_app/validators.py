@@ -1,1 +1,54 @@
-"""날짜와 금액 등 사용자가 입력한 값이 올바른지 확인하는 곳입니다."""
+"""키보드나 파일에서 받은 값을 검사하고 계산에 쓸 형태로 바꿉니다."""
+
+import re
+from collections.abc import Collection
+from datetime import date
+from typing import Literal
+
+from .errors import BudgetError
+
+
+def parse_date(value: str) -> date:
+    text = value.strip()
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            pass
+    raise BudgetError("날짜의 모양이 틀렸거나 달력에 없는 날이에요.",
+                      "2024-02-29처럼 연도, 월, 일을 적어 주세요.")
+
+
+def parse_amount(value: str) -> int:
+    text = value.strip()
+    if re.fullmatch(r"[0-9]+", text):
+        try:
+            amount = int(text)
+        except ValueError:
+            raise BudgetError("금액이 너무 길어요.", "숫자의 개수를 확인해 주세요.") from None
+        if amount > 0:
+            return amount
+    raise BudgetError("금액은 1원 이상의 정수여야 해요.",
+                      "3000처럼 쉼표나 원 표시 없이 숫자만 적어 주세요.")
+
+
+def parse_type(value: str) -> Literal["income", "expense"]:
+    text = value.strip()
+    if text == "income":
+        return "income"
+    if text == "expense":
+        return "expense"
+    raise BudgetError("돈을 받았는지 썼는지 알 수 없어요.",
+                      "받은 돈은 income, 쓴 돈은 expense를 입력해 주세요.")
+
+
+def parse_category(value: str, categories: Collection[str]) -> str:
+    name = value.strip()
+    if not name or name not in categories:
+        raise BudgetError("등록되지 않은 분류예요.",
+                          "다음 중 하나를 입력해 주세요. " + ", ".join(categories))
+    return name
+
+
+def parse_tags(value: str) -> tuple[str, ...]:
+    return tuple(tag.strip() for tag in value.split(",") if tag.strip())

@@ -3,8 +3,15 @@
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
+
+from .decorators import handle_errors
+from .models import Transaction
+from .repository import LedgerStore
+from .validators import parse_amount, parse_category, parse_date, parse_tags, parse_type
 
 COMMANDS = {
+    "check": "연습으로 입력한 내용이 맞는지 검사해요. 기록은 저장하지 않아요.",
     "add": "받은 돈이나 쓴 돈을 기록해요.",
     "list": "최근 기록부터 차례로 보여 줘요.",
     "search": "날짜, 분류, 메모 등으로 기록을 찾아요.",
@@ -32,32 +39,58 @@ class BudgetParser(argparse.ArgumentParser):
                      "[힌트] python -m budget_app -help 로 사용법을 볼 수 있어요.\n")
 
 
-def add_help_option(parser: argparse.ArgumentParser) -> None:
+def add_common_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("-data-dir", "--data-dir", type=Path, metavar="폴더",
+                        default=argparse.SUPPRESS, help="기록을 보관할 폴더 (기본값 data)")
     parser.add_argument("-h", "-help", "--help", action="help", help="도움말 보기")
 
 
 def build_parser() -> BudgetParser:
     parser = BudgetParser(
         prog="python -m budget_app",
-        description="나만의 용돈 기입장 | 2단계에서는 도움말만 볼 수 있어요.",
-        usage="%(prog)s [명령어] [-help]",
+        description="나만의 용돈 기입장 | 3단계에서는 저장 폴더를 준비하고 입력을 연습해요.",
+        usage="%(prog)s [-data-dir 폴더] [명령어] [-help]",
         add_help=False,
     )
-    add_help_option(parser)
-    commands = parser.add_subparsers(prog=parser.prog, dest="command", title="만들 예정인 기능", metavar="명령어")
+    add_common_options(parser)
+    commands = parser.add_subparsers(
+        prog=parser.prog, dest="command", title="명령어 목록", metavar="명령어",
+        description="지금은 check로 연습할 수 있어요. 다른 명령은 준비 중이에요.",
+    )
     for name, description in COMMANDS.items():
         child = commands.add_parser(
             name, help=description, description=description, add_help=False,
-            epilog="아직 준비 중인 기능이에요. 지금은 도움말만 볼 수 있어요.",
+            epilog=None if name == "check" else "아직 준비 중인 기능이에요.",
         )
-        add_help_option(child)
+        add_common_options(child)
     return parser
 
 
+def read_transaction(record_id: str, categories: tuple[str, ...]) -> Transaction:
+    day = parse_date(input("날짜 (예 2024-01-15) > "))
+    kind = parse_type(input("종류 (받은 돈 income / 쓴 돈 expense) > "))
+    print("사용할 수 있는 분류", ", ".join(categories))
+    category = parse_category(input("분류 > "), categories)
+    amount = parse_amount(input("금액 (원 단위로 숫자만) > "))
+    memo = input("메모 (없으면 엔터) > ").strip()
+    tags = parse_tags(input("태그 (쉼표로 구분, 없으면 엔터) > "))
+    return Transaction(record_id, kind, day, amount, category, memo, tags)
+
+
+@handle_errors
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command is None:
+    if args.command in (None, "check"):
+        store = LedgerStore(getattr(args, "data_dir", Path("data")))
+        categories = store.initialize()
+        if args.command == "check":
+            print("입력 연습이에요. 기입장에는 기록하지 않아요.")
+            record = read_transaction("연습", categories)
+            kind = "받은 돈" if record.type == "income" else "쓴 돈"
+            print(f"[검사 통과] {record.date} | {kind} | {record.category} | {record.amount:,}원")
+            return 0
+        print(f"[준비 완료] {store.folder} 폴더에 저장 파일 4개가 준비됐어요.")
         parser.print_help()
         return 0
 
