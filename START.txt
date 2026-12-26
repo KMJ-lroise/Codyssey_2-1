@@ -1,0 +1,40 @@
+나만의 용돈 기입장  |  처음 쓰는 분을 위한 안내
+
+1. 압축을 모두 풀고 START.txt와 budget_app 폴더가 나란히 보이는 곳을 여세요.
+   윈도우에서는 폴더 위쪽 주소 칸에 cmd를 적고 엔터를 눌러요.
+   맥에서는 터미널을 열고 cd와 공백 한 칸을 적은 뒤, 이 폴더를 끌어다 놓고 엔터를 눌러요.
+
+2. 아래 한 줄을 적고 엔터를 눌러요.
+
+   python --version
+
+   Python 3.10 이상이면 준비 끝이에요. 3.11, 3.12, 3.13도 괜찮아요.
+   python을 찾지 못하면 윈도우는 py, 맥은 python3로 바꿔 보세요.
+   그 경우 아래 명령에서도 첫 단어를 똑같이 바꿔 주세요.
+   설치가 필요하면 https://www.python.org/downloads/ 에서 받을 수 있어요.
+
+3. 연습용 기록 네 건으로 시작해요. 아래 세 줄을 한 줄씩 실행하세요.
+
+   python -m budget_app -data-dir practice import -from examples/practice.csv
+   python -m budget_app -data-dir practice budget set -month 2024-01 -amount 10000
+   python -m budget_app -data-dir practice summary -month 2024-01
+
+   첫 줄은 처음 한 번만 실행하세요. 또 실행하면 네 건이 더 들어가요.
+   두 번째 줄은 한 달 동안 쓸 돈을 만 원으로 정해요.
+   마지막 줄은 받은 돈과 쓴 돈을 더해 보여 줘요.
+
+   받은 돈 50,000원에서 쓴 돈 6,500원을 빼면 43,500원이 남아요.
+   만 원 중 6,500원을 썼으니 예산 사용률은 65.0%예요.
+
+4. 이제 내 기록을 적어 보세요. 연습 기록은 practice 폴더에 따로 남아요.
+
+   python -m budget_app add
+
+   날짜, 종류, 분류, 금액, 메모, 태그를 차례로 입력하세요.
+   예를 들어 2024-01-02, expense, food, 3000, 떡볶이, 간식을 한 칸씩 적어요.
+   각 질문마다 답을 적고 엔터를 눌러요. 메모와 태그는 엔터만 눌러도 돼요.
+   [저장 완료]와 기록 번호가 나오면 아래 한 줄로 확인하세요.
+
+   python -m budget_app list
+
+나머지 기능과 도움말은 같은 폴더에 있는 README.md에서 볼 수 있어요.

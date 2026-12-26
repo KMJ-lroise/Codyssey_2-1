@@ -12,3 +12,6 @@ __pycache__/
 *.csv
 *.zip
 .budget.lock
+
+# 직접 만든 가상 기록 네 건만 사용 설명서와 함께 배포합니다.
+!/examples/practice.csv

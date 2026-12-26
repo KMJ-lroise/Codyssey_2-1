@@ -1,0 +1,5 @@
+date,type,category,amount,memo,tags
+2024-01-01,income,allowance,50000,이번 달 용돈,용돈
+2024-01-02,expense,food,3000,떡볶이,"간식,친구"
+2024-01-03,expense,school,2000,공책,문구
+2024-01-04,expense,transport,1500,버스,등교
