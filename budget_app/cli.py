@@ -4,6 +4,7 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
+from .csv_io import export_csv, import_csv
 from .decorators import handle_errors
 from .errors import BudgetError
 from .formatter import print_records
@@ -114,6 +115,14 @@ def build_parser() -> BudgetParser:
         add_common_options(child)
         transaction_options(child, name)
         report_options(child, name)
+        if name == "import":
+            option(child, "from", "CSV파일", dest="source", required=True, type=Path)
+        elif name == "export":
+            option(child, "out", "CSV파일", required=True, type=Path)
+            option(child, "month", "연도-월")
+            option(child, "from", "시작일", dest="start")
+            option(child, "to", "종료일", dest="end")
+            child.epilog = "한 달(-month) 또는 기간(-from과 -to)을 선택해 주세요."
     return parser
 
 
@@ -183,6 +192,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"[저장 완료] id={record.id}")
     elif args.command == "list":
         print_records(latest(store.iter_transactions(), parse_count(args.limit)))
+    elif args.command == "import":
+        count = import_csv(store, args.source)
+        print(f"[가져오기 완료] {count}건")
+    elif args.command == "export":
+        count = export_csv(store, args.out, args.month, args.start, args.end)
+        print(f"[내보내기 완료] {args.out} ({count}건)")
     elif args.command == "search":
         show_search(store, args)
     elif args.command == "summary":

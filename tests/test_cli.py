@@ -169,3 +169,40 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("경고", self.ok("summary", *month))
         self.assertIn("데이터 없음", self.ok("summary", "-month", "2024-03"))
         self.assertNotEqual(self.run_app("summary", "-month", "2024-13").returncode, 0)
+
+    def test_csv_round_trip(self) -> None:
+        self.add("2024-02-01")
+        key = self.add()
+        self.ok("update", "-id", key, "-memo", '친구, "점심"')
+        output = str(self.data / "한 달.csv")
+        self.assertIn("1건", self.ok("export", "--out", output, "-month", "2024-01"))
+        self.assertIn("이미", self.run_app("export", "-out", output, "-month", "2024-02").stderr)
+        other = str(self.data / "새 기입장")
+        self.assertIn("1건", self.ok("import", "--from", output, "-data-dir", other))
+        result = self.ok("list", "--data-dir", other)
+        self.assertIn('친구, "점심"', result)
+        self.assertIn("간식", result)
+        self.assertNotIn("2024-02-01", result)
+        self.assertNotIn(key, result)
+        self.assertIn("2건", self.ok("export", "--out", output + ".csv",
+                                      "--from", "2024-01-15", "--to", "2024-02-01"))
+
+    def test_csv_errors_do_not_change_records(self) -> None:
+        self.add()
+        path = self.data / "시험.csv"
+        data = self.data / "transactions.jsonl"
+        before = data.read_bytes()
+        for args in ([], ["-from", "2024-01-01"], ["-from", "2024-01-01", "-month", "2024-01"]):
+            self.assertNotEqual(self.run_app("export", "--out", str(path), *args).returncode, 0)
+            self.assertFalse(path.exists())
+        header = b"date,type,category,amount\n"
+        valid = header + b"2024-01-01,income,allowance,3000\n"
+        for bad in (b"", b"wrong", b"\xff", valid + b'"', valid + b"2024-01-01,expense,food,0\n",
+                    valid + b"2024-02-31,expense,food,100\n", valid + b"a,b,c,d,e\n"):
+            path.write_bytes(bad)
+            result = self.run_app("import", "-from", str(path))
+            self.assertIn("[힌트]", result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(data.read_bytes(), before)
+        path.write_bytes(b"\xef\xbb\xbf" + valid)
+        self.assertIn("1건", self.ok("import", "-from", str(path)))
