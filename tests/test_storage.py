@@ -110,3 +110,19 @@ class AtomicChangeTests(unittest.TestCase):
                             change_record(store, "TX-2", changes)
                     self.assertEqual(store.transactions.read_bytes(), before)
                     self.assertEqual(set(store.folder.iterdir()), set(store.files))
+
+    def test_partial_import_write_failure_keeps_original(self) -> None:
+        from budget_app.csv_io import import_csv
+
+        with TemporaryDirectory() as folder:
+            store = LedgerStore(Path(folder))
+            store.initialize()
+            store.write_transactions([
+                Transaction("TX-1", "income", date(2024, 1, 1), 2000, "allowance"),
+            ])
+            before = store.transactions.read_bytes()
+            with patch("pathlib.Path.replace", side_effect=OSError("교체 실패")):
+                with self.assertRaises(OSError):
+                    import_csv(store, Path("examples/mixed.csv"), partial=True)
+            self.assertEqual(store.transactions.read_bytes(), before)
+            self.assertEqual(set(store.folder.iterdir()), set(store.files))

@@ -7,7 +7,7 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class Transaction:
-    """받은 돈(income) 또는 쓴 돈(expense) 한 건의 기록입니다."""
+    """실제 거래 한 건입니다. 날짜(date)가 있고 이 금액만 월별 합계에 들어갑니다."""
 
     id: str
     type: Literal["income", "expense"]
@@ -20,7 +20,7 @@ class Transaction:
 
 @dataclass(frozen=True)
 class RecurringRule:
-    """매월 같은 날에 기록할 수입이나 지출의 양식입니다."""
+    """매달 며칠(day)에 거래를 만들지 정합니다. 규칙 자체는 잔액에 더하지 않습니다."""
 
     id: str
     day: int

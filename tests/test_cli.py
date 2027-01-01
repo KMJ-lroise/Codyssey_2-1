@@ -344,3 +344,88 @@ class CliTests(unittest.TestCase):
         self.assertIn("15.0%", report)
         self.assertIn("새 기록 0건", self.ok("recurring", "generate", "-month", "2024-02",
                                           "-data-dir", str(restored)))
+
+    def test_all_four_files_survive_restart(self) -> None:
+        self.ok("category", "add", "-name", "여행")
+        key = self.add(category="여행")
+        self.ok("budget", "set", "-month", "2024-01", "-amount", "50000")
+        self.ok("recurring", "add", "-day", "15", "-type", "income",
+                "-category", "allowance", "-amount", "30000")
+        paths = [self.data / f"{name}.jsonl" for name in
+                 ("transactions", "categories", "budgets", "recurring")]
+        before = [path.read_bytes() for path in paths]
+        self.assertTrue(all(before))
+        self.ok()
+        self.assertIn(key, self.ok("list"))
+        self.assertIn("여행", self.ok("category", "list"))
+        self.assertIn("50,000원", self.ok("budget", "show", "-month", "2024-01"))
+        self.assertIn("30,000원", self.ok("recurring", "list"))
+        self.assertEqual(before, [path.read_bytes() for path in paths])
+
+    def test_import_report_and_partial_success(self) -> None:
+        original = self.add()
+        path = self.data / "transactions.jsonl"
+        before = path.read_bytes()
+        args = ["import", "--from", "examples/mixed.csv"]
+        result = self.run_app(*args)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("저장 성공 0건 | 검사 실패 2건 | 저장 취소 2건", result.stdout)
+        self.assertEqual(before, path.read_bytes())
+        result = self.run_app(*args, "--partial")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[부분 성공] 전체 4건 | 저장 성공 2건 | 검사 실패 2건", result.stdout)
+        self.assertIn("3번째 줄 · 금액", result.stderr)
+        self.assertIn("5번째 줄 · 날짜", result.stderr)
+        self.assertIn("고친 행만", result.stderr)
+        records = self.ok("list")
+        self.assertEqual(records.count("TX-"), 3)
+        self.assertIn(original, records)
+        self.assertIn("공책", records)
+        self.assertIn("용돈", records)
+
+    def test_partial_import_errors_and_multiline_memo(self) -> None:
+        source = self.data.parent / "여러줄.csv"
+        source.write_text(
+            'date,type,category,amount,memo\n'
+            '2024-01-01,expense,food,2000,"점심\n간식"\n'
+            '2024-01-02,expense,food,1000\n'
+            '2024-01-03,expense,없는분류,1000,시험\n'
+            '2024-01-04,other,food,1000,시험\n'
+            '2024-01-05,expense,food,1500,저녁\n', encoding="utf-8")
+        result = self.run_app("import", "-partial", "-from", str(source))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("저장 성공 2건 | 검사 실패 3건", result.stdout)
+        for line in (4, 5, 6):
+            self.assertIn(f"CSV {line}번째 줄", result.stderr)
+        self.assertIn("저녁", self.ok("list"))
+
+    def test_partial_no_commit_on_fatal_error_or_all_invalid(self) -> None:
+        self.add()
+        path = self.data / "transactions.jsonl"
+        before = path.read_bytes()
+        source = self.data / "broken.csv"
+        header = b"date,type,category,amount\n"
+        valid = header + b"2024-01-01,income,allowance,100\n"
+        for data in (b"wrong\n", valid + b'"bad', valid + b"\xff",
+                     header + b"bad,expense,food,1\nbad,expense,food,2\n"):
+            source.write_bytes(data)
+            result = self.run_app("import", "-from", str(source), "--partial")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("[힌트]", result.stderr)
+            self.assertNotIn("부분 성공", result.stdout)
+            self.assertEqual(path.read_bytes(), before)
+        self.assertIn("저장 성공 0건 | 검사 실패 2건", result.stdout)
+        source.write_bytes(valid)
+        self.assertIn("저장 성공 1건 | 검사 실패 0건",
+                      self.ok("import", "-from", str(source), "--partial"))
+
+    def test_limited_search_matches_full_order(self) -> None:
+        self.add("2024-01-02")
+        self.add("2024-02-01", category="transport")
+        self.add("2024-01-02")
+        self.add("2024-01-01")
+        args = ["search", "-category", "food"]
+        all_rows = self.ok(*args)
+        short = self.ok(*args, "--limit", "2")
+        self.assertEqual(short.splitlines(), all_rows.splitlines()[:4])
+        self.assertNotEqual(self.run_app(*args, "-limit", "0").returncode, 0)

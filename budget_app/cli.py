@@ -1,11 +1,12 @@
 """사용자가 입력한 명령을 읽고 도움말을 보여 줍니다."""
 
 import argparse
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from .backup import backup
-from .csv_io import export_csv, import_csv
+from .csv_io import ImportReport, export_csv, import_csv
 from .decorators import handle_errors
 from .errors import BudgetError
 from .formatter import print_records
@@ -92,6 +93,7 @@ def report_options(parser: argparse.ArgumentParser, name: str) -> None:
         option(parser, "type", "종류")
         option(parser, "q", "메모에_들어간_말")
         option(parser, "tag", "태그")
+        option(parser, "limit", "최신_몇_건")
     elif name == "summary":
         option(parser, "month", "연도-월", required=True)
         option(parser, "top", "순위", default="3")
@@ -102,6 +104,9 @@ def report_options(parser: argparse.ArgumentParser, name: str) -> None:
         option(choices["set"], "amount", "금액", required=True)
     elif name == "category":
         choices = actions(parser, {"add": "분류 추가", "list": "분류 보기", "remove": "분류 삭제"})
+        choices["remove"].epilog = (
+            "거래 또는 반복 규칙에서 쓰는 분류와 마지막 하나 남은 분류는 지울 수 없어요."
+        )
         for action in ("add", "remove"):
             option(choices[action], "name", "분류명")
 
@@ -145,6 +150,9 @@ def build_parser() -> BudgetParser:
             recurring_options(child)
         elif name == "import":
             option(child, "from", "CSV파일", dest="source", required=True, type=Path)
+            child.add_argument("-partial", "--partial", action="store_true",
+                               help="오류 행을 건너뛰고 정상 행만 저장")
+            child.epilog = "기본은 한 행이라도 잘못되면 전체 취소예요. 오류 줄과 원인을 표시해요."
         elif name == "export":
             option(child, "out", "CSV파일", required=True, type=Path)
             option(child, "month", "연도-월")
@@ -218,7 +226,28 @@ def show_search(store: LedgerStore, args: argparse.Namespace) -> None:
         category = parse_category(args.category, store.category_names())
     matches = select(store.iter_transactions(), start=start, end=end, category=category,
                      kind=kind, query=args.q, tag=args.tag)
-    print_records(newest_first(matches))
+    if args.limit is None:
+        print_records(newest_first(matches))
+    else:
+        print_records(latest(matches, parse_count(args.limit)))
+
+
+def show_import(report: ImportReport) -> int:
+    failed = len(report.errors)
+    canceled = report.valid - report.saved
+    status = "가져오기 완료" if not failed else ("부분 성공" if report.saved else "가져오기 취소")
+    print(f"[{status}] 전체 {report.valid + failed}건 | 저장 성공 {report.saved}건 | "
+          f"검사 실패 {failed}건 | 저장 취소 {canceled}건", flush=True)
+    if not failed:
+        return 0
+    for error in report.errors:
+        print(f"[오류] CSV {error.line}번째 줄 · {error.reason}", file=sys.stderr)
+        print(f"[힌트] {error.hint}", file=sys.stderr)
+    if report.saved:
+        print("[힌트] 이미 저장된 행은 빼고 고친 행만 다시 가져오세요.", file=sys.stderr)
+    elif canceled:
+        print("[힌트] 모두 고쳐서 다시 시도하거나 --partial로 정상 행만 저장하세요.", file=sys.stderr)
+    return 1
 
 
 def manage_budget(store: LedgerStore, args: argparse.Namespace) -> None:
@@ -258,8 +287,7 @@ def execute(parser: BudgetParser, args: argparse.Namespace, store: LedgerStore) 
     elif args.command == "list":
         print_records(latest(store.iter_transactions(), parse_count(args.limit)))
     elif args.command == "import":
-        count = import_csv(store, args.source)
-        print(f"[가져오기 완료] {count}건")
+        return show_import(import_csv(store, args.source, partial=args.partial))
     elif args.command == "export":
         count = export_csv(store, args.out, args.month, args.start, args.end)
         print(f"[내보내기 완료] {args.out} ({count}건)")
